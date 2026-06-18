@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Doktor AI - İldırım Sürətli (Groq + OpenAI)</title>
+    <style>
+        body { background: #0f172a; color: white; display: flex; flex-direction: column; justify-content: center; align-items: center; height: 100vh; font-family: sans-serif; margin: 0; padding: 20px; box-sizing: border-box; }
+        #status { font-size: 22px; margin-bottom: 40px; color: #38bdf8; text-align: center; font-weight: bold; min-height: 30px; }
+        
+        .key-container { margin-bottom: 25px; text-align: center; width: 100%; max-width: 350px; background: #1e293b; padding: 20px; border-radius: 12px; border: 1px solid #334155; }
+        input { width: 100%; padding: 12px; margin-bottom: 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: white; font-size: 14px; text-align: center; box-sizing: border-box; }
+        
+        .mic-btn { 
+            width: 100px; 
+            height: 100px; 
+            border-radius: 50%; 
+            background: #2563eb; 
+            border: none; 
+            cursor: pointer; 
+            display: flex; 
+            justify-content: center; 
+            align-items: center; 
+            box-shadow: 0 10px 20px rgba(37, 99, 235, 0.4); 
+            transition: all 0.3s ease; 
+        }
+        .mic-btn:active { transform: scale(0.95); }
+        
+        .mic-btn.recording { 
+            background: #ef4444; 
+            box-shadow: 0 0 25px #ef4444; 
+            animation: pulse 1.5s infinite; 
+        }
+        
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+            100% { transform: scale(1); }
+        }
+
+        .mic-icon { width: 40px; height: 40px; fill: white; }
+        #debugLog { width: 100%; max-width: 450px; margin-top: 40px; padding: 15px; background: #1e293b; border-radius: 8px; border-left: 5px solid #38bdf8; font-family: monospace; font-size: 13px; color: #94a3b8; word-break: break-all; max-height: 150px; overflow-y: auto; }
+        
+        .save-btn { background: #10b981; color: white; border: none; padding: 10px 20px; border-radius: 6px; cursor: pointer; font-weight: bold; width: 100%; margin-top: 5px; }
+    </style>
+</head>
+<body>
+
+    <div class="key-container" id="keyBox">
+        <p style="margin-bottom: 10px; color: #94a3b8; font-size: 14px;">API Açarlarını daxil edin:</p>
+        <input type="text" id="groqKeyInput" placeholder="Groq API Açarı (gsk_...)">
+        <input type="text" id="openAiKeyInput" placeholder="OpenAI API Açarı (sk-proj-...)">
+        <button class="save-btn" onclick="saveKeys()">Açarları Yadda Saxla</button>
+    </div>
+
+    <div id="status">Söhbətə başlamaq üçün mikrofon düyməsinə basın</div>
+    
+    <button class="mic-btn" id="micBtn" style="display:none;">
+        <svg class="mic-icon" viewBox="0 0 24 24">
+            <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.42 2.72 6.23 6 6.72V21h2v-3.28c3.28-.49 6-3.3 6-6.72h-1.7z"/>
+        </svg>
+    </button>
+    
+    <div id="debugLog">Sistem: Hibrid (Groq + OpenAI) modul aktivdir.</div>
+
+    <script>
+        const statusText = document.getElementById('status');
+        const micBtn = document.getElementById('micBtn');
+        const debugLog = document.getElementById('debugLog');
+        const groqKeyInput = document.getElementById('groqKeyInput');
+        const openAiKeyInput = document.getElementById('openAiKeyInput');
+        const keyBox = document.getElementById('keyBox');
+
+        // Açarları yoxla
+        if (localStorage.getItem('saved_groq_key') && localStorage.getItem('saved_openai_key')) {
+            groqKeyInput.value = localStorage.getItem('saved_groq_key');
+            openAiKeyInput.value = localStorage.getItem('saved_openai_key');
+            keyBox.style.display = 'none';
+            micBtn.style.display = 'flex';
+        }
+
+        function saveKeys() {
+            if(groqKeyInput.value.trim() && openAiKeyInput.value.trim()) {
+                localStorage.setItem('saved_groq_key', groqKeyInput.value.trim());
+                localStorage.setItem('saved_openai_key', openAiKeyInput.value.trim());
+                keyBox.style.display = 'none';
+                micBtn.style.display = 'flex';
+                logStatus("Açarlar yadda saxlanıldı.", "success");
+            } else {
+                alert("Hər iki açarı daxil edin!");
+            }
+        }
+
+        function logStatus(msg, type = "info") {
+            const colors = { info: { border: "#38bdf8", text: "#94a3b8", prefix: "[Sistem]" }, success: { border: "#10b981", text: "#34d399", prefix: "[Uğurlu]" }, error: { border: "#ef4444", text: "#f87171", prefix: "[XƏTA]" } };
+            const current = colors[type] || colors.info;
+            debugLog.innerText = `${current.prefix} ${msg}`;
+            debugLog.style.borderLeftColor = current.border;
+            debugLog.style.color = current.text;
+        }
+
+        let chatHistory = [
+            { role: "system", content: "Sən arıqlama mütəxəssisi Doktor AI-san. Səmimi, şən və motivasiyaedici qadın tonunda danış. Azərbaycan dilində maksimum 1-2 qısa cümlə istifadə et. Çox sürətli ol." }
+        ];
+
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        let recognition = null;
+        if (SpeechRecognition) {
+            recognition = new SpeechRecognition();
+            recognition.lang = 'az-AZ'; 
+            recognition.continuous = true; 
+            recognition.interimResults = false;
+        }
+
+        let isRecording = false;
+        let finalTranscript = "";
+
+        function resetMicButton() {
+            isRecording = false;
+            micBtn.classList.remove('recording');
+        }
+
+        micBtn.onclick = () => {
+            if (!isRecording) {
+                isRecording = true;
+                finalTranscript = "";
+                micBtn.classList.add('recording');
+                statusText.innerText = "Səni dinləyirəm... Bitirəndə toxun!";
+                logStatus("Mikrofon aktivdir...", "info");
+                recognition.start();
+            } else {
+                statusText.innerText = "İldırım emalı...";
+                recognition.stop(); 
+            }
+        };
+
+        if (recognition) {
+            recognition.onresult = (event) => {
+                for (let i = event.resultIndex; i < event.results.length; ++i) {
+                    if (event.results[i].isFinal) finalTranscript += event.results[i][0].transcript + " ";
+                }
+            };
+            recognition.onend = () => {
+                resetMicButton();
+                if (finalTranscript.trim()) sendToGroq(finalTranscript.trim());
+            };
+        }
+
+        // --- 1. MƏTNİ ÇOX SÜRƏTLİ GROQ İLƏ YAZIRIQ ---
+        async function sendToGroq(text) {
+            statusText.innerText = "Groq düşünür (0.1 saniyə)...";
+            chatHistory.push({ role: "user", content: text });
+            if (chatHistory.length > 13) chatHistory.splice(1, chatHistory.length - 13); 
+
+            const groqKey = localStorage.getItem('saved_groq_key');
+
+            try {
+                const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${groqKey}` },
+                    body: JSON.stringify({
+                        model: "llama3-8b-8192", // Groq-un ən sürətli modeli
+                        messages: chatHistory,
+                        temperature: 0.7,
+                        max_tokens: 60
+                    })
+                });
+
+                if (!response.ok) throw new Error("Groq API Xətası!");
+                const data = await response.json();
+                const aiReply = data.choices[0].message.content;
+
+                chatHistory.push({ role: "assistant", content: aiReply });
+                speakText(aiReply); // Mətn hazır olan kimi dərhal OpenAI səsə göndəririk
+
+            } catch (error) {
+                logStatus(error.message, "error");
+            }
+        }
+
+        // --- 2. SƏSİ DƏRHAL OPENAI İLƏ OXUYURUQ ---
+        async function speakText(text) {
+            statusText.innerText = "Səs yaradılır...";
+            const openAiKey = localStorage.getItem('saved_openai_key');
+
+            try {
+                const response = await fetch("https://api.openai.com/v1/audio/speech", {
+                    method: "POST",
+                    headers: { "Authorization": `Bearer ${openAiKey}`, "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        model: "tts-1",
+                        input: text,
+                        voice: "nova", // İstədiyin o səmimi qadın səsi
+                        speed: 1.15
+                    })
+                });
+
+                if (!response.ok) throw new Error("Səs API Xətası!");
+                const blob = await response.blob();
+                const audioUrl = URL.createObjectURL(blob);
+                const audio = new Audio(audioUrl);
+                
+                audio.onplay = () => statusText.innerText = "Doktor AI danışır...";
+                audio.onended = () => statusText.innerText = "Növbəti söhbət üçün düyməyə basın.";
+                await audio.play();
+
+            } catch (error) {
+                logStatus(error.message, "error");
+            }
+        }
+    </script>
+</body>
+</html>
